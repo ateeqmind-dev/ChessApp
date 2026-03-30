@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modern Chess Engine</title>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+    <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <style>
+        :root {
+            --bg: #121212; --panel: #1e1e1e; --text: #e0e0e0;
+            --accent: #bb86fc; --danger: #cf6679; --good: #03dac6;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--bg); color: var(--text); height: 100vh; display: flex; justify-content: center; align-items: center; overflow: hidden; }
+        
+        /* Screens */
+        #setup-screen { background: var(--panel); padding: 2rem; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); width: 400px; max-width: 90%; }
+        #game-screen { display: none; width: 100vw; height: 100vh; padding: 2vmin; gap: 2vmin; justify-content: center; align-items: stretch; flex-direction: row; }
+        
+        /* Typography & Inputs */
+        h1, h2 { text-align: center; margin-bottom: 1rem; color: #fff; }
+        .form-group { margin-bottom: 1rem; display: flex; flex-direction: column; }
+        label { margin-bottom: 0.5rem; font-size: 0.9rem; color: #aaa; }
+        select, button { padding: 0.75rem; border-radius: 6px; border: 1px solid #333; background: #2d2d2d; color: #fff; font-size: 1rem; }
+        button { background: var(--accent); color: #000; font-weight: bold; cursor: pointer; transition: 0.2s; border: none; }
+        button:hover { opacity: 0.8; }
+        
+        /* Board Area */
+        #board-area { position: relative; width: min(90vw, 90vh); height: min(90vw, 90vh); display: flex; }
+        #board { width: 100%; height: 100%; }
+        
+        /* Eval Bar */
+        #eval-container { width: 30px; height: 100%; background: #333; margin-right: 10px; border-radius: 4px; overflow: hidden; position: relative; border: 1px solid #000; display: none; }
+        #eval-bar { width: 100%; height: 50%; background: #eee; transition: height 0.5s ease; position: absolute; bottom: 0; }
+        
+        /* UI Panels */
+        #ui-panel { display: flex; flex-direction: column; justify-content: space-between; width: 250px; background: var(--panel); padding: 1rem; border-radius: 8px; }
+        .clock { font-size: 2rem; font-family: monospace; background: #000; padding: 0.5rem; text-align: center; border-radius: 6px; border: 2px solid #333; }
+        .clock.active { border-color: var(--accent); }
+        
+        /* Analysis & Controls */
+        #controls, #analysis-panel { display: flex; flex-direction: column; gap: 0.5rem; }
+        #analysis-panel { display: none; background: #2d2d2d; padding: 1rem; border-radius: 6px; }
+        .badge { display: inline-block; padding: 0.25rem 0.5rem; border-radius: 4px; font-weight: bold; font-size: 0.8rem; text-align: center; }
+        .badge.best { background: var(--good); color: #000; }
+        .badge.blunder { background: var(--danger); color: #fff; }
+        
+        /* SVG Overlay for Arrows */
+        #svg-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        
+        /* Utilities */
+        .hidden { display: none !important; }
+        .piece-rotated img { transform: rotate(180deg); } /* Applies to rotated pieces */
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen">
+        <h1>Chess</h1>
+        <div class="form-group">
+            <label>Game Mode</label>
+            <select id="mode-select">
+                <option value="ai">Player vs AI</option>
+                <option value="human">Player vs Human (Local)</option>
+            </select>
+        </div>
+        <div class="form-group" id="difficulty-group">
+            <label>AI Difficulty</label>
+            <select id="difficulty-select">
+                <option value="1">Easy</option>
+                <option value="5">Medium</option>
+                <option value="10">Hard</option>
+                <option value="20">Super Hard</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Time Control</label>
+            <select id="time-select">
+                <option value="unlimited">Unlimited</option>
+                <option value="60">Bullet (1 min)</option>
+                <option value="300">Blitz (5 min)</option>
+                <option value="600">Rapid (10 min)</option>
+            </select>
+        </div>
+        <button id="start-btn">Start Game</button>
+    </div>
+
+    <div id="game-screen">
+        <div id="eval-container"><div id="eval-bar"></div></div>
+        
+        <div id="board-area">
+            <div id="board"></div>
+            <svg id="svg-overlay"></svg>
+        </div>
+        
+        <div id="ui-panel">
+            <div class="clock" id="clock-black">--:--</div>
+            
+            <div id="controls">
+                <button id="rotate-pieces-btn">Rotate Pieces</button>
+                <button id="resign-btn">Resign</button>
+                <button id="draw-btn">Offer Draw</button>
+                <button id="analyze-btn" class="hidden">Analyze Game</button>
+            </div>
+
+            <div id="analysis-panel">
+                <h3>Analysis</h3>
+                <div id="eval-badge" class="badge">--</div>
+                <div style="display: flex; gap: 5px; margin-top: 10px;">
+                    <button id="prev-move">&lt; Prev</button>
+                    <button id="next-move">Next &gt;</button>
+                </div>
+            </div>
+
+            <div class="clock active" id="clock-white">--:--</div>
+        </div>
+    </div>
+
+    <script>
+        // --- State Variables ---
+        let board, game = new Chess();
+        let stockfish = null;
+        let mode, timeControl, difficulty;
+        let whiteTime, blackTime, timerInterval;
+        let isAnalysisMode = false;
+        let analysisHistory = [];
+        let currentAnalysisMove = 0;
+        let piecesRotated = false;
+
+        // --- Initialization ---
+        async function initStockfish() {
+            try {
+                // Fetch Stockfish to bypass Web Worker CORS limits
+                const response = await fetch('https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.0/stockfish.js');
+                const scriptData = await response.text();
+                const blob = new Blob([scriptData], { type: 'application/javascript' });
+                stockfish = new Worker(URL.createObjectURL(blob));
+                
+                stockfish.onmessage = function(event) {
+                    const line = event.data;
+                    if(line.includes("bestmove") && !isAnalysisMode && game.turn() === 'b' && mode === 'ai') {
+                        const move = line.split(" ")[1];
+                        game.move({from: move.substring(0, 2), to: move.substring(2, 4), promotion: move.substring(4, 5) || 'q'});
+                        board.position(game.fen());
+                        switchTurn();
+                        checkGameOver();
+                    } else if (isAnalysisMode && line.includes("info depth")) {
+                        updateEvalBar(line);
+                    }
+                };
+                stockfish.postMessage("uci");
+                stockfish.postMessage("isready");
+            } catch (e) {
+                console.error("Failed to load Stockfish. Ensure you are running a local server.", e);
+            }
+        }
+
+        // --- Setup Logic ---
+        $('#mode-select').on('change', function() {
+            $('#difficulty-group').toggleClass('hidden', this.value === 'human');
+        });
+
+        $('#start-btn').on('click', () => {
+            mode = $('#mode-select').val();
+            difficulty = $('#difficulty-select').val();
+            timeControl = $('#time-select').val();
+            
+            $('#setup-screen').hide();
+            $('#game-screen').css('display', 'flex');
+            
+            startGame();
+            initStockfish();
+        });
+
+        // --- Game Logic ---
+        function startGame() {
+            game.reset();
+            const config = {
+                draggable: true,
+                position: 'start',
+                onDragStart: onDragStart,
+                onDrop: onDrop,
+                onSnapEnd: onSnapEnd,
+                pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png' // Fallback textures.
+            };
+            board = Chessboard('board', config);
+            $(window).resize(board.resize);
+
+            if(timeControl !== 'unlimited') {
+                whiteTime = blackTime = parseInt(timeControl);
+                updateClocksUI();
+                timerInterval = setInterval(tickClock, 1000);
+            }
+        }
+
+        function onDragStart(source, piece) {
+            if (game.game_over() || isAnalysisMode) return false;
+            if (mode === 'ai' && piece.search(/^b/) !== -1) return false; // AI controls black
+            if (piece.search(new RegExp(`^${game.turn() === 'w' ? 'b' : 'w'}`)) !== -1) return false;
+        }
+
+        function onDrop(source, target) {
+            const move = game.move({ from: source, to: target, promotion: 'q' });
+            if (move === null) return 'snapback';
+            
+            switchTurn();
+            checkGameOver();
+
+            if (!game.game_over() && mode === 'ai') {
+                stockfish.postMessage(`setoption name Skill Level value ${difficulty}`);
+                stockfish.postMessage(`position fen ${game.fen()}`);
+                stockfish.postMessage("go depth 10");
+            }
+        }
+
+        function onSnapEnd() { board.position(game.fen()); }
+
+        // --- Clocks ---
+        function tickClock() {
+            if(game.game_over() || isAnalysisMode) return;
+            if(game.turn() === 'w') whiteTime--; else blackTime--;
+            updateClocksUI();
+            if(whiteTime <= 0 || blackTime <= 0) endGame("Time out");
+        }
+
+        function updateClocksUI() {
+            const format = (t) => `${Math.floor(t/60).toString().padStart(2,'0')}:${(t%60).toString().padStart(2,'0')}`;
+            $('#clock-white').text(format(whiteTime));
+            $('#clock-black').text(format(blackTime));
+        }
+
+        function switchTurn() {
+            $('.clock').removeClass('active');
+            if(game.turn() === 'w') $('#clock-white').addClass('active');
+            else $('#clock-black').addClass('active');
+            clearArrows(); // Clear drawn arrows on turn switch
+        }
+
+        // --- End Game & Analysis ---
+        function checkGameOver() {
+            if (game.game_over()) {
+                let reason = game.in_checkmate() ? "Checkmate" : "Draw";
+                endGame(reason);
+            }
+        }
+
+        function endGame(reason) {
+            clearInterval(timerInterval);
+            setTimeout(() => alert(`Game Over: ${reason}`), 200);
+            $('#resign-btn, #draw-btn').hide();
+            $('#analyze-btn').removeClass('hidden');
+        }
+
+        $('#analyze-btn').on('click', () => {
+            isAnalysisMode = true;
+            analysisHistory = game.history({ verbose: true });
+            currentAnalysisMove = analysisHistory.length;
+            
+            $('#analyze-btn').hide();
+            $('#analysis-panel').show();
+            $('#eval-container').show();
+            requestAnalysis();
+        });
+
+        $('#prev-move').on('click', () => {
+            if(currentAnalysisMove > 0) {
+                currentAnalysisMove--;
+                game.undo();
+                board.position(game.fen());
+                requestAnalysis();
+            }
+        });
+
+        $('#next-move').on('click', () => {
+            if(currentAnalysisMove < analysisHistory.length) {
+                const move = analysisHistory[currentAnalysisMove];
+                game.move(move);
+                currentAnalysisMove++;
+                board.position(game.fen());
+                requestAnalysis();
+            }
+        });
+
+        function requestAnalysis() {
+            if(!stockfish) return;
+            stockfish.postMessage(`position fen ${game.fen()}`);
+            stockfish.postMessage("go depth 14"); // Analysis depth
+        }
+
+        function updateEvalBar(line) {
+            const match = line.match(/score cp (-?\d+)/);
+            if (match) {
+                let cp = parseInt(match[1]);
+                if (game.turn() === 'b') cp = -cp; // Always from white's perspective
+                
+                // Win % mapping formula
+                const winPercent = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+                $('#eval-bar').css('height', `${winPercent}%`);
+                $('#eval-badge').text(cp > 0 ? `+${(cp/100).toFixed(2)}` : (cp/100).toFixed(2));
+                
+                // Set badge color loosely based on CP
+                $('#eval-badge').removeClass('best blunder');
+                if(cp > 100) $('#eval-badge').addClass('best');
+                else if (cp < -100) $('#eval-badge').addClass('blunder');
+            }
+        }
+
+        // --- Arrow Drawing (Right Click) ---
+        let arrowStart = null;
+        $('#board-area').on('contextmenu', e => e.preventDefault());
+        
+        $('#board-area').on('mousedown', function(e) {
+            if(e.button !== 2) { clearArrows(); return; } // Only right click
+            arrowStart = getSquareFromCoords(e.offsetX, e.offsetY);
+        });
+
+        $('#board-area').on('mouseup', function(e) {
+            if(e.button !== 2 || !arrowStart) return;
+            const arrowEnd = getSquareFromCoords(e.offsetX, e.offsetY);
+            if(arrowStart !== arrowEnd) drawArrow(arrowStart, arrowEnd);
+            arrowStart = null;
+        });
+
+        function getSquareFromCoords(x, y) {
+            const sqSize = $('#board').width() / 8;
+            const col = Math.floor(x / sqSize);
+            const row = 7 - Math.floor(y / sqSize); // Assumes white at bottom
+            return String.fromCharCode(97 + col) + (row + 1);
+        }
+
+        function drawArrow(startSq, endSq) {
+            // Simplified SVG line drawing. Real Lichess arrows calculate exact centers.
+            const sqSize = $('#board').width() / 8;
+            const getCenter = (sq) => ({
+                x: (sq.charCodeAt(0) - 97) * sqSize + sqSize / 2,
+                y: (7 - (parseInt(sq[1]) - 1)) * sqSize + sqSize / 2
+            });
+            const p1 = getCenter(startSq);
+            const p2 = getCenter(endSq);
+            
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('x1', p1.x); line.setAttribute('y1', p1.y);
+            line.setAttribute('x2', p2.x); line.setAttribute('y2', p2.y);
+            line.setAttribute('stroke', 'rgba(255, 170, 0, 0.8)');
+            line.setAttribute('stroke-width', sqSize / 5);
+            line.setAttribute('marker-end', 'url(#arrowhead)'); // requires defs
+            $('#svg-overlay').append(line);
+        }
+
+        function clearArrows() { $('#svg-overlay').empty(); }
+
+        // --- Controls ---
+        $('#resign-btn').on('click', () => endGame("Resignation"));
+        $('#rotate-pieces-btn').on('click', () => {
+            piecesRotated = !piecesRotated;
+            if(piecesRotated) $('.piece-417db').addClass('piece-rotated');
+            else $('.piece-417db').removeClass('piece-rotated');
+        });
+
+    </script>
+</body>
+</html>
